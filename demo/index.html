@@ -1,0 +1,86 @@
+<!doctype html>
+<title>Dots</title>
+<canvas id="board"></canvas>
+<script>
+// A white grid with one black dot per player; the arrow keys move yours.
+const LEADER = `ws://${location.hostname || "localhost"}:8080`;
+const CELL = 32;  // size of one grid cell, in pixels
+const KEYS = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right" };
+
+const canvas = document.getElementById("board");
+const ctx = canvas.getContext("2d");
+let socket = null;  // connection to the follower that holds our dot
+let width = 0, height = 0, players = {};
+
+// Step 1: ask the leader which follower to play on. If it closes without answering, none is ready yet.
+function join() {
+  const leader = new WebSocket(LEADER);
+  leader.onopen = () => leader.send(JSON.stringify({ type: "join" }));
+  leader.onmessage = (event) => {
+    leader.onclose = null;  // we have our answer, so closing is expected
+    leader.close();
+    connectTo(JSON.parse(event.data).url, null);
+  };
+  leader.onclose = retry;
+}
+
+// Step 2: play on a follower. `token` is set when another follower handed our dot over to this one.
+function connectTo(url, token) {
+  const ws = socket = new WebSocket(url);
+  ws.onopen = () => ws.send(JSON.stringify({ type: "hello", token }));
+  ws.onmessage = (event) => {
+    const msg = JSON.parse(event.data);
+    if (msg.type === "welcome") {
+      width = msg.width;
+      height = msg.height;
+      canvas.width = width * CELL + 1;  // +1 so the right and bottom grid lines fit
+      canvas.height = height * CELL + 1;
+    } else if (msg.type === "state") {
+      players = msg.players;
+    } else if (msg.type === "redirect") {
+      ws.onclose = null;  // we are moving to another follower, so closing is expected
+      ws.close();
+      connectTo(msg.url, msg.token);
+    }
+    draw();
+  };
+  ws.onclose = retry;
+}
+
+// The connection was lost: clear the dots and start over in a second.
+function retry() {
+  players = {};
+  draw();
+  setTimeout(join, 1000);
+}
+
+function draw() {
+  ctx.fillStyle = "white";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.strokeStyle = "#ccc";
+  ctx.beginPath();
+  for (let x = 0; x <= width; x++) {
+    ctx.moveTo(x * CELL + 0.5, 0);
+    ctx.lineTo(x * CELL + 0.5, canvas.height);
+  }
+  for (let y = 0; y <= height; y++) {
+    ctx.moveTo(0, y * CELL + 0.5);
+    ctx.lineTo(canvas.width, y * CELL + 0.5);
+  }
+  ctx.stroke();
+  ctx.fillStyle = "black";
+  for (const p of Object.values(players)) {
+    ctx.beginPath();
+    ctx.arc((p.x + 0.5) * CELL, (p.y + 0.5) * CELL, CELL * 0.35, 0, 2 * Math.PI);
+    ctx.fill();
+  }
+}
+
+document.onkeydown = (event) => {
+  if (KEYS[event.key] && socket?.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify({ type: "move", dir: KEYS[event.key] }));
+  }
+};
+
+join();
+</script>
