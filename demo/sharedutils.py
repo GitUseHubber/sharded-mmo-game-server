@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 import json
+import os
 import websockets as ws
 from logutils import describe, get_logger
 
@@ -16,18 +17,24 @@ TRANSFER_TIMEOUT = 2.0
 DOT_TIMEOUT = 5.0
 
 DIRS = {"up": (0, -1), "down": (0, 1), "left": (-1, 0), "right": (1, 0)}
-LEADER = "127.0.0.1:8080"
+# Leader address. Set the LEADER environment variable when the nodes run on different machines,
+# e.g. LEADER=svm-11.cs.helsinki.fi:51200
+LEADER = os.environ.get("LEADER", "127.0.0.1:8080")
 
 def shard_of(x):
     return x*SHARDS//WIDTH
 
 async def make_request(addr, msg, timeout):
     log.debug("sending %s request to %s", msg["type"], addr)
+
+    async def exchange():
+        async with ws.connect(f"ws://{addr}") as w:
+            await w.send(json.dumps(msg))
+            return json.loads(await w.recv())
+
     try:
-        async with asyncio.timeout(timeout):
-            async with ws.connect(f"ws://{addr}") as w:
-                await w.send(json.dumps(msg))
-                reply = json.loads(await w.recv())
+        # wait_for instead of asyncio.timeout so this also runs on Python 3.9/3.10
+        reply = await asyncio.wait_for(exchange(), timeout)
     except Exception as e:
         log.warning("%s request to %s failed: %s", msg["type"], addr, describe(e))
         raise

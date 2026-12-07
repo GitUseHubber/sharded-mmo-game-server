@@ -3,7 +3,19 @@
 <canvas id="board"></canvas>
 <script>
 // A white grid with one black dot per player; the arrow keys move yours.
-const LEADER = `ws://${location.hostname || "localhost"}:8080`;
+// Options in the page address: index.html?leader=svm-11.cs.helsinki.fi:51200
+// Add &tunnel=1 when the servers are reached through SSH tunnels: every server address is then
+// rewritten to 127.0.0.1 with the same port.
+const params = new URLSearchParams(location.search);
+const TUNNEL = params.has("tunnel");
+const LEADER = viaTunnel(`ws://${params.get("leader") || (location.hostname || "127.0.0.1") + ":8080"}`);
+
+function viaTunnel(url) {
+  if (!TUNNEL) return url;
+  const u = new URL(url);
+  u.hostname = "127.0.0.1";
+  return u.toString();
+}
 const CELL = 32;  // size of one grid cell, in pixels
 const KEYS = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right" };
 
@@ -19,7 +31,7 @@ function join() {
   leader.onmessage = (event) => {
     leader.onclose = null;  // we have our answer, so closing is expected
     leader.close();
-    connectTo(JSON.parse(event.data).url, null);
+    connectTo(viaTunnel(JSON.parse(event.data).url), null);
   };
   leader.onclose = retry;
 }
@@ -40,7 +52,7 @@ function connectTo(url, token) {
     } else if (msg.type === "redirect") {
       ws.onclose = null;  // we are moving to another follower, so closing is expected
       ws.close();
-      connectTo(msg.url, msg.token);
+      connectTo(viaTunnel(msg.url), msg.token);
     }
     draw();
   };

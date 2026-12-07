@@ -11,19 +11,18 @@ log = get_logger("follower")
 
 class Foll_con:
     async def run(self, foll):
-        try:
-            while True:
+        while True:
+            try:
                 async with ws.connect(f"ws://{self.addr}") as w:
                     self.ws = w
                     log.info("connected to peer at %s", self.addr)
                     await w.send(foll.state_msg())
                     await w.wait_closed()
-                self.ws = None
                 log.info("connection to peer at %s closed; reconnecting", self.addr)
-                await asyncio.sleep(0.5)
-        except Exception as e:
-            log.error("connection to peer at %s failed: %s; no longer retrying", self.addr, describe(e))
-            raise
+            except (OSError, ws.ConnectionClosed) as e:
+                log.debug("peer at %s unreachable (%s); retrying", self.addr, describe(e))
+            self.ws = None
+            await asyncio.sleep(1.0)
 
     def __init__(self, foll, addr):
         self.addr = addr
@@ -82,20 +81,23 @@ class Follower:
             asyncio.create_task(w.close())
 
     async def handle_incoming(self, w):
-        async for c in w:
-            msg = json.loads(c)
-            if msg["type"] == "hello":
-                    await self.serve(w, msg["token"])
-            elif msg["type"] == "shard_state":
-                log.debug("state update from peer %s: %d players", msg["id"], len(msg["players"]))
-                self.remote[msg["id"]] = msg["players"]
-                self.draw()
-            elif msg["type"] == "handoff":
-                await w.send(json.dumps(self.receive_transfer(msg)))
-            elif msg["type"] == "release":
-                await w.send(json.dumps({"ok": self.release(msg["shard"])}))
-            else:
-                log.warning("ignored message of unknown type %r", msg["type"])
+        try:
+            async for c in w:
+                msg = json.loads(c)
+                if msg["type"] == "hello":
+                        await self.serve(w, msg["token"])
+                elif msg["type"] == "shard_state":
+                    log.debug("state update from peer %s: %d players", msg["id"], len(msg["players"]))
+                    self.remote[msg["id"]] = msg["players"]
+                    self.draw()
+                elif msg["type"] == "handoff":
+                    await w.send(json.dumps(self.receive_transfer(msg)))
+                elif msg["type"] == "release":
+                    await w.send(json.dumps({"ok": self.release(msg["shard"])}))
+                else:
+                    log.warning("ignored message of unknown type %r", msg["type"])
+        except ws.ConnectionClosed:
+            pass  # peer or client went away; nothing to clean up here
 
     async def serve(self, w, token):
         if token:
@@ -124,7 +126,7 @@ class Follower:
                 self.move(pid, json.loads(raw)["dir"])
         finally:
             log.info("connection of player %s closed", pid)
-            if self.clients.get(pid) is ws:
+            if self.clients.get(pid) is w:
                 del self.clients[pid]
                 if pid in self.players and pid not in self.inflight:
                     del self.players[pid]
@@ -166,7 +168,7 @@ class Follower:
             if w:
                 await w.send(json.dumps({"type": "redirect", "url": reply["url"], "token": reply["token"]}))
                 await w.close()
-        elif not ws:
+        elif not w:
             del self.players[pid]
             log.info("handoff of player %s to %s rejected and its client is gone: removed player", pid, peer_addr)
             self.moves()
@@ -200,8 +202,8 @@ class Follower:
             self.moves()
 
     async def leader_loop(self):
-        try:
-            while True:
+        while True:
+            try:
                 async with ws.connect(f"ws://{LEADER}") as w:
                     held = [s for s, owner in enumerate(self.owners) if owner == self.id and self.is_valid_lease()]
                     await w.send(json.dumps({"type": "register", "id": self.id, "addr": self.addr,
@@ -216,12 +218,11 @@ class Follower:
                         else:
                             self.expires = max(self.expires, msg["sent"] + FOLL_LEASE)
                             log.debug("heartbeat acknowledged: lease valid for %.1fs", self.expires - time.monotonic())
-                self.leader = None
                 log.warning("connection to leader closed; reconnecting")
-                await asyncio.sleep(0.5)
-        except Exception as e:
-            log.error("connection to leader at %s failed: %s; follower is stopping", LEADER, describe(e))
-            raise
+            except (OSError, ws.ConnectionClosed) as e:
+                log.warning("leader at %s unreachable (%s); retrying", LEADER, describe(e))
+            self.leader = None
+            await asyncio.sleep(1.0)
 
     def send_heartbeat(self):
         counts = [sum(shard_of(p["x"]) == s for p in self.players.values()) for s in range(SHARDS)]
