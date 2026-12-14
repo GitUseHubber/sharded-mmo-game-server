@@ -9,7 +9,9 @@ log = get_logger("sharedutils")
 
 WIDTH = 16
 HEIGHT = 16
-SHARDS = 4
+ZONE_COLS = 4   # zones across the map
+ZONE_ROWS = 4   # zones down the map
+SHARDS = ZONE_COLS * ZONE_ROWS   # 16 zones in a 4 x 4 grid, numbered row by row
 HEARTBEAT_INTERVAL = 1.0
 FOLL_LEASE = 4.0
 LEAD_LEASE = 5.0
@@ -27,12 +29,20 @@ DIRS = {"up": (0, -1), "down": (0, 1), "left": (-1, 0), "right": (1, 0)}
 NODES = {
     "a":"127.0.0.1:8080",
     "b":"127.0.0.1:8081",
-    "c":"127.0.0.1:8082"
+    "c":"127.0.0.1:8082",
+    "d":"127.0.0.1:8083",
+    "e":"127.0.0.1:8084",
+    "f":"127.0.0.1:8085"
 }
 
 
-def shard_of(x):
-    return x*SHARDS//WIDTH
+# Zone (shard) number of cell (x, y). Zones are numbered row by row:
+#    0  1  2  3
+#    4  5  6  7
+#    8  9 10 11
+#   12 13 14 15
+def shard_of(x, y):
+    return (y * ZONE_ROWS // HEIGHT) * ZONE_COLS + x * ZONE_COLS // WIDTH
 
 async def make_request(addr, msg, timeout):
     log.debug("sending %s request to %s", msg["type"], addr)

@@ -58,13 +58,13 @@ class Follower:
     def is_valid_lease(self):
         return time.monotonic() < self.expires
 
-    # fetch owner of given column
-    def find_owner(self, x):
-        return self.owners[shard_of(x)] if 0 <= x < WIDTH else None
+    # fetch owner of the zone that holds cell (x, y); None outside the map
+    def find_owner(self, x, y):
+        return self.owners[shard_of(x, y)] if 0 <= x < WIDTH and 0 <= y < HEIGHT else None
 
     def is_space_empty(self, x, y):
-                return (self.is_valid_lease() and self.find_owner(x) == self.id and 0 <= y < HEIGHT
-                    and all((p["x"], p["y"]) != (x, y) for p in self.players.values()))
+        return (self.is_valid_lease() and self.find_owner(x, y) == self.id
+                and all((p["x"], p["y"]) != (x, y) for p in self.players.values()))
 
     def state_msg(self):
         return json.dumps({"type": "shard_state", "id": self.id, "players": self.players})
@@ -139,7 +139,8 @@ class Follower:
             log.info("new player %s placed at (%d, %d)", pid, x, y)
         self.clients[pid]=w
         try:
-            await w.send(json.dumps({"type": "welcome", "id": pid, "width": WIDTH, "height": HEIGHT}))
+            await w.send(json.dumps({"type": "welcome", "id": pid, "width": WIDTH, "height": HEIGHT,
+                                     "zone_cols": ZONE_COLS, "zone_rows": ZONE_ROWS}))
             self.moves()
             async for raw in w:
                 self.move(pid, json.loads(raw)["dir"])
@@ -159,14 +160,14 @@ class Follower:
             return
         dx, dy = DIRS[direction]
         x, y = dot["x"] + dx, dot["y"] + dy
-        owner = self.find_owner(x)
+        owner = self.find_owner(x, y)
         if self.is_space_empty(x, y):
             dot["x"], dot["y"] = x, y
             log.debug("player %s moved %s to (%d, %d)", pid, direction, x, y)
             self.moves()
-        elif owner in self.others and 0 <= y < HEIGHT:
+        elif owner in self.others:
             log.info("player %s is moving to (%d, %d) in shard %d of follower %s: starting handoff",
-                     pid, x, y, shard_of(x), owner)
+                     pid, x, y, shard_of(x, y), owner)
             self.inflight.add(pid)
             asyncio.create_task(self.transfer(pid, self.others[owner].addr, {"id": pid, "x": x, "y": y}))
         else:
@@ -319,7 +320,7 @@ class Follower:
                 return
 
     def send_heartbeat(self):
-        counts = [sum(shard_of(p["x"]) == s for p in self.players.values()) for s in range(SHARDS)]
+        counts = [sum(shard_of(p["x"], p["y"]) == s for p in self.players.values()) for s in range(SHARDS)]
         log.debug("sending heartbeat: %d players, per-shard counts %s", len(self.players), counts)
         ws.broadcast([self.leader], json.dumps({"type": "heartbeat", "sent": time.monotonic(),
                                              "player_count": len(self.players), "shard_counts": counts}))
@@ -327,7 +328,7 @@ class Follower:
     # Allow the leader to assign an empty shard ot another serverr
     def release(self, s):
         if (not self.is_valid_lease() or self.owners[s] != self.id
-                or any(shard_of(p["x"]) == s for p in self.players.values())):
+                or any(shard_of(p["x"], p["y"]) == s for p in self.players.values())):
             log.info("refused to release shard %d (no valid lease, not mine, or players still in it)", s)
             return False
         self.owners[s] = None
@@ -343,9 +344,9 @@ class Follower:
                  [s for s, owner in enumerate(self.owners) if owner == self.id])
 
         for pid, dot in list(self.players.items()):
-            if self.find_owner(dot["x"]) != self.id:
+            if self.find_owner(dot["x"], dot["y"]) != self.id:
                 log.warning("dropping player %s at (%d, %d): shard %d is no longer mine",
-                            pid, dot["x"], dot["y"], shard_of(dot["x"]))
+                            pid, dot["x"], dot["y"], shard_of(dot["x"], dot["y"]))
                 self.drop_player(pid)
         followers = msg["followers"]
         for peer_id, peer in list(self.others.items()):

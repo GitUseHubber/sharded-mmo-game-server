@@ -27,7 +27,7 @@ The full design, the reasoning behind it and the performance measurements are in
 
 ## Features
 
-- **Zones with one owner each.** The map is split into 4 vertical strips of 4 columns. Only a zone's
+- **Zones with one owner each.** The map is split into 16 zones, a 4 × 4 grid of 4 × 4 cells each. Only a zone's
   owner may change the players inside it.
 - **Handoff.** A player walking into another node's zone is transferred to that node, and the browser
   is redirected there automatically.
@@ -178,7 +178,8 @@ All settings are in `src/sharedutils.py`:
 | --- | --- | --- |
 | `NODES` | `a`, `b`, `c` on `127.0.0.1:8080`–`8082` | Every node's ID and address; also update the default ports in `index.html` if you change them |
 | `WIDTH`, `HEIGHT` | 16, 16 | Map size in cells |
-| `SHARDS` | 4 | Number of zones (vertical strips) |
+| `ZONE_COLS`, `ZONE_ROWS` | 4, 4 | Zones across and down the map |
+| `SHARDS` | 16 | Number of zones (`ZONE_COLS × ZONE_ROWS`) |
 | `HEARTBEAT_INTERVAL` | 1.0 s | How often a node sends the leader a heartbeat |
 | `FOLL_LEASE` | 4.0 s | How long an acknowledged heartbeat lets a node serve its zones |
 | `LEAD_LEASE` | 5.0 s | Silence after which the leader declares a node dead; must stay above `FOLL_LEASE` |
@@ -187,14 +188,14 @@ All settings are in `src/sharedutils.py`:
 | `COORDINATOR_TIMEOUT` | 2.0 s | Leader silence that triggers a new election |
 
 To add a node, add a line to `NODES` (and to the node list given to the client), then start it with its ID.
-With 4 zones, at most 4 nodes can own a zone.
+With 16 zones, up to 16 nodes can own a zone.
 
 ## Known limitations
 
 - **No backup copies.** A crashed node's players lose their position and rejoin at a new spot.
 - **No majority rule.** During a network split, each isolated part elects its own leader; with three
   nodes fully cut off from each other, there are three leaders.
-- **4 zones.** Up to 4 nodes can share the map; a larger world needs more zones.
+- **16 zones.** Up to 16 nodes can share the map; a larger world needs more zones.
 - **Every move is broadcast to every node,** so traffic grows with nodes × players.
 
 The report's appendix lists every difference from the design plan and the reason for it.
