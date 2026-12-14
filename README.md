@@ -84,11 +84,11 @@ No other dependencies, and no root access is needed.
 3. Open `src/index.html` in a browser and move your dot with the **arrow keys**. Open a second tab
    for a second player.
 
-The default addresses are `127.0.0.1:8080` to `:8085` for nodes `a` to `f`.
+4. To scale up, start `d`, `e` and `f` in more terminals while the others keep running. The new
+   highest node takes over as leader, and the leader moves empty zones to the new nodes.
 
-1. To scale up, start `d`, `e` and `f` in more terminals while the others keep running. The new
-   highest node takes over as leader, and the leader moves empty zones to the new nodes. If a port is blocked (Windows
-sometimes reserves 8080), change the ports in `NODES` (see [Configuration](#configuration)).
+The default addresses are `127.0.0.1:8080` to `:8085` for nodes `a` to `f`. If a port is blocked
+(Windows sometimes reserves 8080), change the ports in `NODES` (see [Configuration](#configuration)).
 
 Stop a node with **Ctrl+C**.
 
@@ -120,7 +120,7 @@ addresses:
 3. Open the client with the node list in the address:
 
    ```
-   index.html?nodes=svm-11.cs.helsinki.fi:51201,svm-11-2.cs.helsinki.fi:51202,svm-11-3.cs.helsinki.fi:51203
+   index.html?nodes=svm-11.cs.helsinki.fi:51201,svm-11-2.cs.helsinki.fi:51202,svm-11-3.cs.helsinki.fi:51203,svm-11.cs.helsinki.fi:51204,svm-11-2.cs.helsinki.fi:51205,svm-11-3.cs.helsinki.fi:51206
    ```
 
 **On the University of Helsinki VMs**, the machines are only reachable through the `melkki` jump
@@ -131,6 +131,9 @@ ssh -J <username>@melkki.cs.helsinki.fi \
     -L 51201:svm-11.cs.helsinki.fi:51201 \
     -L 51202:svm-11-2.cs.helsinki.fi:51202 \
     -L 51203:svm-11-3.cs.helsinki.fi:51203 \
+    -L 51204:svm-11.cs.helsinki.fi:51204 \
+    -L 51205:svm-11-2.cs.helsinki.fi:51205 \
+    -L 51206:svm-11-3.cs.helsinki.fi:51206 \
     <username>@svm-11.cs.helsinki.fi
 ```
 
@@ -173,7 +176,8 @@ Results with 10 clients, all nodes on one Windows laptop (medians; 6-node figure
 | 3 | 5.4 ms | 33.8 ms | 757 moves/s |
 | 6 | 6.8 ms | 35.4 ms | 739 moves/s |
 
-Median latency barely changes with more nodes because the leader never handles a move. Throughput does
+Median latency barely changes with more nodes because a move only involves the node that owns the zone;
+the leader role is never involved. Throughput does
 not rise because all processes share one CPU here.
 
 ## Where each distributed feature is in the code
