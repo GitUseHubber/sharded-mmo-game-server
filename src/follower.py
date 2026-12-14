@@ -50,6 +50,8 @@ class Follower:
         self.inflight = set()
         self.arrivals = {}
         self.last_plr = 0
+        # random tag for this run, so a restarted node never reuses the player IDs of its last run
+        self.run_tag = f"{random.getrandbits(16):04x}"
         self.last_token = 0
 
         self.others = {}
@@ -90,7 +92,7 @@ class Follower:
             async for c in w:
                 msg = json.loads(c)
                 if msg["type"] == "hello":
-                        await self.serve(w, msg["token"])
+                    await self.serve(w, msg["token"])
                 elif msg["type"] == "register" or msg["type"] == "join":
                     if self.election and not self.lead:
                         await asyncio.wait([self.election])
@@ -122,9 +124,9 @@ class Follower:
         if token:
             pid = self.arrivals.pop(token, None)
             if pid not in self.players:
-                 log.warning("client presented an unknown or expired handoff token %s: closing", token)
-                 await w.close()
-                 return
+                log.warning("client presented an unknown or expired handoff token %s: closing", token)
+                await w.close()
+                return
             log.info("player %s arrived via handoff (token %s)", pid, token)
         else:
             cells = [(x,y) for x in range(WIDTH) for y in range(HEIGHT) if self.is_space_empty(x,y)]
@@ -133,7 +135,7 @@ class Follower:
                 await w.close()
                 return
             self.last_plr+=1
-            pid = f"{self.id}-{self.last_plr}"
+            pid = f"{self.id}-{self.run_tag}-{self.last_plr}"
             x, y = random.choice(cells)
             self.players[pid] = {"x": x, "y": y}
             log.info("new player %s placed at (%d, %d)", pid, x, y)
@@ -205,7 +207,7 @@ class Follower:
                      else "cell is occupied, not in my shards, or I have no valid lease")
             return {"ok": False}
         self.players[dot["id"]] = {"x": dot["x"], "y": dot["y"]}
-        
+
         self.last_token += 1
         self.arrivals[self.last_token] = dot["id"]
         asyncio.get_running_loop().call_later(TRANSFER_TIMEOUT, self.expire_arrival, self.last_token)
@@ -325,7 +327,7 @@ class Follower:
         ws.broadcast([self.leader], json.dumps({"type": "heartbeat", "sent": time.monotonic(),
                                              "player_count": len(self.players), "shard_counts": counts}))
 
-    # Allow the leader to assign an empty shard ot another serverr
+    # Lets the leader move an empty shard to another server
     def release(self, s):
         if (not self.is_valid_lease() or self.owners[s] != self.id
                 or any(shard_of(p["x"], p["y"]) == s for p in self.players.values())):

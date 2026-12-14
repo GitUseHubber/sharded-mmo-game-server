@@ -1,7 +1,5 @@
-import argparse
 import asyncio
 import json
-import os
 import websockets as ws
 from logutils import describe, get_logger
 
@@ -18,14 +16,14 @@ LEAD_LEASE = 5.0
 TRANSFER_TIMEOUT = 2.0
 DOT_TIMEOUT = 5.0
 ELECTION_TIMEOUT = 1.0
-COORDINATOR_TIMEOUT = 2.0 # election triggered if leader silent for this long. Leader crash raises ConnectionClosed which immediately triggers a new election.
+# Leader silence that triggers a new election. A leader crash closes the connection, which
+# triggers the election at once without waiting for this timeout.
+COORDINATOR_TIMEOUT = 2.0
 
 DIRS = {"up": (0, -1), "down": (0, 1), "left": (-1, 0), "right": (1, 0)}
-# Leader address. Set the LEADER environment variable when the nodes run on different machines,
-# e.g. LEADER=svm-11.cs.helsinki.fi:51200
-#LEADER = os.environ.get("LEADER", "127.0.0.1:8080")
 
-#NODE ADDRESSES AND PORTS
+# Every node that may ever run, with its address. All machines need the same table, because the
+# Bully election only contacts the nodes listed here. Listed nodes that are not running count as crashed.
 NODES = {
     "a":"127.0.0.1:8080",
     "b":"127.0.0.1:8081",

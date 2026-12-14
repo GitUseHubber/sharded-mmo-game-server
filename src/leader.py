@@ -1,28 +1,27 @@
 import asyncio
 import json
-#import jsonrpc_websocket
 import time
 import websockets as ws
 from sharedutils import *
-from logutils import get_logger, setup_logging
+from logutils import get_logger
 
 log = get_logger("leader")
 
 class Foll_info:
     def __init__(self, follower_id, addr, w):
         self.id = follower_id
-        self.addr = addr                   
-        self.ws = w                       
+        self.addr = addr
+        self.ws = w
         self.last_heartbeat = time.monotonic()
-        self.player_count = 0              
+        self.player_count = 0
         self.shard_counts = []
 
 class Leader:
     def __init__(self, epoch):
         self.owners = SHARDS*[None]
         self.epoch = epoch
-        self.followers = {}           
-        self.rebalancer = None        
+        self.followers = {}
+        self.rebalancer = None
         self.grace_until = time.monotonic() + FOLL_LEASE
         self.coordinate = None
 
@@ -141,7 +140,7 @@ class Leader:
         finally:
             rec.ws = None
             if self.followers.get(follower_id) is rec:
-                log.warning("lost connection to follower %s (declared dead after %.0fs without heartbeats)",
+                log.warning("lost connection to follower %s (it is declared dead if no heartbeat arrives for %.0fs)",
                             follower_id, LEAD_LEASE)
             else:
                 log.info("closed stale connection of follower %s", follower_id)

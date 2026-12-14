@@ -149,7 +149,7 @@ A node left running after an SSH session drops keeps its port busy. Stop it befo
 | Close a browser tab | Its node logs `removed player`; the dot disappears from the other tabs |
 | Ctrl+C on a node that is not the leader | After 5 s the leader logs `declared dead` and reassigns its zones; its players rejoin elsewhere |
 | Start `d`, `e`, `f` while `a`, `b`, `c` run | `f` becomes leader; the new nodes log `applied shard map` with zones of their own |
-| Ctrl+C on the leader (the highest running ID) | The others log `lost the leader` and elect the next highest; nodes keep their zones and players |
+| Ctrl+C on the leader (the highest running ID) | The others log `lost the leader` and elect the next highest; the other nodes keep their zones and players, and the new leader gives out the old leader's zones after about 4 s |
 | Restart the old leader | It wins the election again and takes the leader role back |
 
 Set `LOG_LEVEL=DEBUG` before starting a node to also see heartbeats and every move

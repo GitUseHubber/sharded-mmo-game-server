@@ -3,13 +3,13 @@
 <canvas id="board"></canvas>
 <script>
 // A white grid with one black dot per player; the arrow keys move yours.
-// Options in the page address: index.html?nodes=svm-11.cs.helsinki.fi:51201,svm-12.cs.helsinki.fi:51202
+// Options in the page address: index.html?nodes=svm-11.cs.helsinki.fi:51201,svm-11-2.cs.helsinki.fi:51202
 // Add &tunnel=1 when the servers are reached through SSH tunnels: every server address is then
 // rewritten to 127.0.0.1 with the same port.
 const params = new URLSearchParams(location.search);
 const TUNNEL = params.has("tunnel");
 const NODES = (params.get("nodes")
-  || [8080, 8081, 8082].map((port) => `${location.hostname || "127.0.0.1"}:${port}`).join(",")).split(",");
+  || [8080, 8081, 8082, 8083, 8084, 8085].map((port) => `${location.hostname || "127.0.0.1"}:${port}`).join(",")).split(",");
 let nextNode = 0;
 
 function viaTunnel(url) {
