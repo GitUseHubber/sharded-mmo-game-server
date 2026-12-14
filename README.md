@@ -50,8 +50,7 @@ src/
 ├── sharedutils.py   map size, zone count, timers, the NODES table, the RPC helper make_request
 ├── logutils.py      logging: one line per event, tagged with the node ID
 ├── index.html       browser client
-├── bench.py         latency and throughput measurement from the client side
-└── README.md        implementation notes and LLM usage
+└── bench.py         latency and throughput measurement from the client side
 ```
 
 ## Requirements
@@ -227,5 +226,5 @@ The report's appendix lists every difference from the design plan and the reason
 
 ## AI usage
 
-Parts of this project were made with the help of Claude (Anthropic). `src/README.md` describes how it
-was used for the code, and the final report's AI usage section describes all AI use in the project.
+Parts of this project were made with the help of Claude (Anthropic). The final report's AI usage section
+describes all AI use in the project, including the prompts.
