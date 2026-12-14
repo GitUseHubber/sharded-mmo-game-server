@@ -6,6 +6,7 @@ import time
 import websockets as ws
 from sharedutils import *
 from logutils import describe, get_logger, setup_logging
+from leader import Leader
 
 log = get_logger("follower")
 
@@ -30,10 +31,14 @@ class Foll_con:
         self.task = asyncio.create_task(self.run(foll))
 
 class Follower:
-    def __init__(self, id, addr):
+    def __init__(self, id):
         self.id = id
-        self.addr = addr
+        self.addr = NODES[self.id]
         self.leader = None
+        self.leader_addr = None
+        self.lead = None
+        self.election = None
+        self.coordinator_seen = None
 
         self.epoch = 0
         self.owners = SHARDS * [None]
@@ -86,6 +91,20 @@ class Follower:
                 msg = json.loads(c)
                 if msg["type"] == "hello":
                         await self.serve(w, msg["token"])
+                elif msg["type"] == "register" or msg["type"] == "join":
+                    if self.election and not self.lead:
+                        await asyncio.wait([self.election])
+                    if self.lead:
+                        await self.lead.handle_connection(w, msg)
+                    else:
+                        await w.send(json.dumps({"type": "not_leader", "leader": self.leader_addr}))
+                    return
+                elif msg["type"] == "election":
+                    log.info("election message from node %s", msg["id"])
+                    self.start_election()
+                    await w.send(json.dumps({"ok": True}))
+                elif msg["type"] == "coordinator":
+                    await w.send(json.dumps(self.on_coordinator(msg["id"], msg["addr"])))
                 elif msg["type"] == "shard_state":
                     log.debug("state update from peer %s: %d players", msg["id"], len(msg["players"]))
                     self.remote[msg["id"]] = msg["players"]
@@ -201,28 +220,103 @@ class Follower:
             log.warning("client of handed-off player %s never arrived (token %d): removed player", pid, token)
             self.moves()
 
+    def start_election(self):
+        if self.election is None or self.election.done():
+            self.election = asyncio.create_task(self.elect_leader())
+
+    async def elect_leader(self):
+        while True:
+            self.coordinator_seen.clear()
+            higher = sorted(n for n in NODES if n > self.id)
+            log.info("starting an election: asking nodes %s", higher)
+            replies = await asyncio.gather(*(make_request(NODES[n], {"type": "election", "id": self.id},
+                                                          ELECTION_TIMEOUT) for n in higher))
+            if not any(replies):
+                await self.become_leader()
+                return
+            log.info("a node with a higher id answered: waiting for the new leader to announce itself")
+            try:
+                await asyncio.wait_for(self.coordinator_seen.wait(), COORDINATOR_TIMEOUT)
+                return
+            except asyncio.TimeoutError:
+                log.warning("no leader announced itself within %.0fs: starting the election again", COORDINATOR_TIMEOUT)
+
+    async def become_leader(self):
+        others = sorted(n for n in NODES if n != self.id)
+        log.info("no node with a higher id answered: announcing myself as leader to nodes %s", others)
+        replies = await asyncio.gather(*(make_request(NODES[n], {"type": "coordinator", "id": self.id, "addr": self.addr},
+                                                      ELECTION_TIMEOUT) for n in others))
+        if self.coordinator_seen.is_set() or any(r and not r["accepted"] for r in replies):
+            log.info("a node with a higher id is taking over: not becoming leader")
+            return
+        if not self.lead:
+            epoch = max([self.epoch] + [r["epoch"] for r in replies if r])
+            self.lead = Leader(epoch)
+            self.lead.begin()
+            log.info("I am the leader now (epoch %d); waiting %.0fs for followers to reclaim their shards "
+                     "before assigning the rest", epoch, FOLL_LEASE)
+        self.set_leader(self.addr)
+
+    def on_coordinator(self, leader_id, addr):
+        epoch = max(self.epoch, self.lead.epoch if self.lead else 0)
+        if leader_id < self.id:
+            log.info("node %s announced itself as leader, but my id is higher: starting an election", leader_id)
+            self.start_election()
+            return {"epoch": epoch, "accepted": False}
+        if self.lead:
+            log.info("stepping down: node %s has a higher id", leader_id)
+            self.lead.end()
+            self.lead = None
+        if addr != self.leader_addr:
+            log.info("node %s at %s is the new leader", leader_id, addr)
+        self.set_leader(addr)
+        self.coordinator_seen.set()
+        return {"epoch": epoch, "accepted": True}
+
+    def set_leader(self, addr):
+        if addr != self.leader_addr:
+            self.leader_addr = addr
+            if self.leader:
+                asyncio.create_task(self.leader.close())
+
     async def leader_loop(self):
         while True:
+            addr = self.leader_addr
+            if addr is None:
+                self.start_election()
+                await asyncio.sleep(0.2)
+                continue
             try:
-                async with ws.connect(f"ws://{LEADER}") as w:
-                    held = [s for s, owner in enumerate(self.owners) if owner == self.id and self.is_valid_lease()]
-                    await w.send(json.dumps({"type": "register", "id": self.id, "addr": self.addr,
-                                                  "epoch": self.epoch, "shards": held}))
-                    log.info("registered with leader at %s (epoch %d, holding shards %s)", LEADER, self.epoch, held)
-                    self.leader = w
-                    self.send_heartbeat()
-                    async for c in w:
-                        msg = json.loads(c)
-                        if msg["type"] == "shard_map":
-                            self.apply_map(msg)
-                        else:
-                            self.expires = max(self.expires, msg["sent"] + FOLL_LEASE)
-                            log.debug("heartbeat acknowledged: lease valid for %.1fs", self.expires - time.monotonic())
-                log.warning("connection to leader closed; reconnecting")
-            except (OSError, ws.ConnectionClosed) as e:
-                log.warning("leader at %s unreachable (%s); retrying", LEADER, describe(e))
+                async with ws.connect(f"ws://{addr}", open_timeout=ELECTION_TIMEOUT, close_timeout=1) as w:
+                    if addr == self.leader_addr:
+                        await self.follow(w, addr)
+            except (OSError, ws.ConnectionClosed, asyncio.TimeoutError) as e:
+                if addr == self.leader_addr:
+                    log.warning("lost the leader at %s (%s): starting an election", addr,
+                                f"no message for {COORDINATOR_TIMEOUT}s" if isinstance(e, asyncio.TimeoutError)
+                                else describe(e))
+                    self.leader_addr = None
             self.leader = None
             await asyncio.sleep(1.0)
+
+    async def follow(self, w, addr):
+        held = [s for s, owner in enumerate(self.owners) if owner == self.id and self.is_valid_lease()]
+        await w.send(json.dumps({"type": "register", "id": self.id, "addr": self.addr,
+                                      "epoch": self.epoch, "shards": held}))
+        log.info("registered with leader at %s (epoch %d, holding shards %s)", addr, self.epoch, held)
+        self.leader = w
+        self.send_heartbeat()
+        while True:
+            msg = json.loads(await asyncio.wait_for(w.recv(), COORDINATOR_TIMEOUT))
+            if msg["type"] == "shard_map":
+                self.apply_map(msg)
+            elif msg["type"] == "heartbeat_ack":
+                self.expires = max(self.expires, msg["sent"] + FOLL_LEASE)
+                log.debug("heartbeat acknowledged: lease valid for %.1fs", self.expires - time.monotonic())
+            elif msg["type"] == "not_leader":
+                log.info("node at %s is not the leader (it says the leader is %s)", addr, msg["leader"] or "unknown")
+                self.leader_addr = None if msg["leader"] in (addr, self.addr) else msg["leader"]
+                return
 
     def send_heartbeat(self):
         counts = [sum(shard_of(p["x"]) == s for p in self.players.values()) for s in range(SHARDS)]
@@ -285,6 +379,7 @@ class Follower:
                 self.moves()
 
     async def run(self):
+        self.coordinator_seen = asyncio.Event()
         host, port = self.addr.split(":")
         async with ws.serve(self.handle_incoming, host, int(port)):
             log.info("listening on ws://%s", self.addr)
@@ -292,4 +387,4 @@ class Follower:
 
 if __name__ == "__main__":
     setup_logging(f"follower {sys.argv[1]}")
-    asyncio.run(Follower(sys.argv[1], sys.argv[2]).run())
+    asyncio.run(Follower(sys.argv[1]).run())

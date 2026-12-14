@@ -15,11 +15,21 @@ FOLL_LEASE = 4.0
 LEAD_LEASE = 5.0
 TRANSFER_TIMEOUT = 2.0
 DOT_TIMEOUT = 5.0
+ELECTION_TIMEOUT = 1.0
+COORDINATOR_TIMEOUT = 2.0 # election triggered if leader silent for this long. Leader crash raises ConnectionClosed which immediately triggers a new election.
 
 DIRS = {"up": (0, -1), "down": (0, 1), "left": (-1, 0), "right": (1, 0)}
 # Leader address. Set the LEADER environment variable when the nodes run on different machines,
 # e.g. LEADER=svm-11.cs.helsinki.fi:51200
-LEADER = os.environ.get("LEADER", "127.0.0.1:8080")
+#LEADER = os.environ.get("LEADER", "127.0.0.1:8080")
+
+#NODE ADDRESSES AND PORTS
+NODES = {
+    "a":"127.0.0.1:8080",
+    "b":"127.0.0.1:8081",
+    "c":"127.0.0.1:8082"
+}
+
 
 def shard_of(x):
     return x*SHARDS//WIDTH
@@ -37,6 +47,6 @@ async def make_request(addr, msg, timeout):
         reply = await asyncio.wait_for(exchange(), timeout)
     except Exception as e:
         log.warning("%s request to %s failed: %s", msg["type"], addr, describe(e))
-        raise
+        return None
     log.debug("%s request to %s answered: %s", msg["type"], addr, reply)
     return reply

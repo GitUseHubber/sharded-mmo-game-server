@@ -1,5 +1,6 @@
 import asyncio
 import json
+#import jsonrpc_websocket
 import time
 import websockets as ws
 from sharedutils import *
@@ -17,12 +18,26 @@ class Foll_info:
         self.shard_counts = []
 
 class Leader:
-    def __init__(self):
+    def __init__(self, epoch):
         self.owners = SHARDS*[None]
         self.epoch = 0
         self.followers = {}           
         self.rebalancer = None        
         self.grace_until = time.monotonic() + FOLL_LEASE
+        self.coordinate = None
+
+    def begin(self):
+        self.coordinate = asyncio.create_task(self.monitor())
+
+    def end(self):
+        self.coordinate.cancel()
+        if self.rebalancer:
+            self.rebalancer.cancel()
+
+        cons = [f.ws for f in self.connected()]
+        self.followers.clear()
+        for c in cons:
+            asyncio.create_task(c.close())
 
     def shards_of(self, follower_id):
         return [s for s, owner in enumerate(self.owners) if owner == follower_id]
@@ -47,6 +62,8 @@ class Leader:
                 log.info("assigned unowned shard %d to follower %s", s, self.owners[s])
         return True
 
+
+    # Moving empty shards to minimize load per server. Shards with players not touched to maximize availability (CAP).
     async def rebalance(self):
         live = sorted(self.connected(), key=lambda f: len(self.shards_of(f.id)))
         if len(live) < 2:
@@ -75,9 +92,10 @@ class Leader:
                         else "the shard map changed while it was being released")
         self.publish_map()
 
-    async def handle_connection(self, w):
+    # register = new follower joins the system or an unreachable follower returns.
+    #  join=new browser client joining. Spawn location assigned to follower with the smallest players/shards ratio, client sent to said follower.
+    async def handle_connection(self, w, msg):
         try:
-            msg = json.loads(await w.recv())
             if msg["type"] == "register":
                 await self.serve_follower(w, msg)
                 return
@@ -142,17 +160,3 @@ class Leader:
                 self.publish_map()
             if time.monotonic() >= self.grace_until and (self.rebalancer is None or self.rebalancer.done()):
                 self.rebalancer = asyncio.create_task(self.rebalance())
-
-
-async def main():
-    leader = Leader()
-    host, port = LEADER.split(":")
-    async with ws.serve(leader.handle_connection, host, int(port)):
-        log.info("listening on ws://%s; waiting %.0fs for followers to reclaim their shards before assigning the rest",
-                 LEADER, FOLL_LEASE)
-        await leader.monitor()
-
-
-if __name__ == "__main__":
-    setup_logging("leader")
-    asyncio.run(main())

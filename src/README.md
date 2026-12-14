@@ -2,7 +2,7 @@
 
 index.html and logutils.py are entirely AI-generated. These files don't involve systems design decisions, the former is a browser client built to match the distributed backend, while the latter is a module that prints diagnostics to stdout.
 
-Claude Opus 5.5 was utilized as a consultant, proofreader, and formatting and debugging assistant when writing the rest of the files in this directory. Miscellaneous snippets (eg. all log messages and the make_request rpc helper) are generated. System-wide, the model had permission for minor adjustments such as changing timeouts, but not for large-scale architectural decisions.
+Claude Opus 5.5 was utilized as a consultant, proofreader, and formatting and debugging assistant when writing the rest of the files in this directory. Miscellaneous snippets (eg. all log.info lines and the make_request rpc helper) are generated. System-wide, the model had permission for minor adjustments such as changing timeouts, but not for large-scale architectural decisions.
 
 ## Implementation details
 
@@ -10,9 +10,11 @@ Claude Opus 5.5 was utilized as a consultant, proofreader, and formatting and de
 
 -Messages that are expected to be rare (handoffs, releases, new players joining) use 1 connection per request, the rest (heartbeats, dots moving) keep the connection open.
 
--Replication & leader elections not implemented.
+-Replication not implemented, leader elections by the bully algorithm (highest id wins).
 
--Vector clocks not implemented, the leader increments self.epoch each time it broadcasts a changed shard ownership configuration. Followers discard configurations with an outdated epoch to prevent ownership conflicts.
+-Followers assume leader crash if the heartbeat connection goes down. A new election is started by the follower that first notices this.
+
+-Vector clocks not used, the leader increments self.epoch each time it broadcasts a changed shard ownership configuration. Followers discard configurations with an outdated epoch to prevent ownership conflicts.
 
 -Epoch survives a leader crash: a restarted leader starts at 0, the followers send their epochs when they register with the new leader and the leader adopts the highest one.
 
@@ -27,11 +29,13 @@ Claude Opus 5.5 was utilized as a consultant, proofreader, and formatting and de
 Open 3 terminals, run (in different terminals)
 
 ```
-python3 leader.py
+python3 follower.py a
 
-python3 follower.py a 127.0.0.1:8081
+python3 follower.py b
 
-python3 follower.py b 127.0.0.1:8082
+python3 folloewr.py c
 ```
+
+Modify NODES in sharedutils.py & index.html to change node ids and addresses/ports.
 
 Open index.html in browser to play.
