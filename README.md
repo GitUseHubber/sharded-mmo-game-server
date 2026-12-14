@@ -38,6 +38,8 @@ The full design, the reasoning behind it and the performance measurements are in
 - **Failure detection and recovery.** Nodes send the leader a heartbeat every second. A node that is
   silent for 5 s is declared dead and its zones are given to the others.
 - **Rebalancing.** When a node joins, the leader moves empty zones to it, one every 0.5 s.
+- **Scaling.** Nodes can be started while the game is running; the tested setup grows from 3 to 6 nodes
+  without restarting anything.
 
 ## Repository layout
 
@@ -77,13 +79,16 @@ No other dependencies, and no root access is needed.
 
    On Windows, use `python` instead of `python3`.
 
-2. After about 5 seconds, node `c` (the highest ID) is leader and its log shows a line like
-   `published shard map, epoch 4: owners ['a', 'b', 'c', 'a']`.
+2. After about 5 seconds, node `c` (the highest running ID) is leader and its log shows a line like
+   `published shard map, epoch 4: owners ['a', 'b', 'c', 'a', 'b', 'c', ...]` (one owner per zone, 16 in all).
 
 3. Open `src/index.html` in a browser and move your dot with the **arrow keys**. Open a second tab
    for a second player.
 
-The default addresses are `127.0.0.1:8080`, `:8081` and `:8082`. If a port is blocked (Windows
+The default addresses are `127.0.0.1:8080` to `:8085` for nodes `a` to `f`.
+
+1. To scale up, start `d`, `e` and `f` in more terminals while the others keep running. The new
+   highest node takes over as leader, and the leader moves empty zones to the new nodes. If a port is blocked (Windows
 sometimes reserves 8080), change the ports in `NODES` (see [Configuration](#configuration)).
 
 Stop a node with **Ctrl+C**.
@@ -100,8 +105,15 @@ addresses:
        "a": "svm-11.cs.helsinki.fi:51201",
        "b": "svm-11-2.cs.helsinki.fi:51202",
        "c": "svm-11-3.cs.helsinki.fi:51203",
+       "d": "svm-11.cs.helsinki.fi:51204",
+       "e": "svm-11-2.cs.helsinki.fi:51205",
+       "f": "svm-11-3.cs.helsinki.fi:51206",
    }
    ```
+
+   Every machine needs the same `NODES` table, listing every node that may ever run: the Bully
+   election only contacts nodes in this table. Nodes in the table that are not running are treated
+   as crashed. `d`, `e` and `f` are extra processes on the same three VMs, used to show scaling.
 
 2. Copy `src/` to every machine and start each node on the machine its address names:
    `python3 follower.py a` on svm-11, and so on.
@@ -136,8 +148,9 @@ A node left running after an SSH session drops keeps its port busy. Stop it befo
 | Walk a dot across a zone border | Old node logs `starting handoff`, new node logs `accepted handoff` and `arrived via handoff`; the dot keeps moving |
 | Close a browser tab | Its node logs `removed player`; the dot disappears from the other tabs |
 | Ctrl+C on a node that is not the leader | After 5 s the leader logs `declared dead` and reassigns its zones; its players rejoin elsewhere |
-| Ctrl+C on the leader (`c`) | The others log `lost the leader` and elect `b`; nodes keep their zones and players |
-| Restart `c` | `c` wins the election again and takes the leader role back |
+| Start `d`, `e`, `f` while `a`, `b`, `c` run | `f` becomes leader; the new nodes log `applied shard map` with zones of their own |
+| Ctrl+C on the leader (the highest running ID) | The others log `lost the leader` and elect the next highest; nodes keep their zones and players |
+| Restart the old leader | It wins the election again and takes the leader role back |
 
 Set `LOG_LEVEL=DEBUG` before starting a node to also see heartbeats and every move
 (`export LOG_LEVEL=DEBUG` on Linux and macOS, `set LOG_LEVEL=DEBUG` in Windows cmd).
@@ -153,6 +166,16 @@ python3 bench.py 127.0.0.1:8080 10
 The first argument is any node (a node that is not the leader redirects to it); the second is the number
 of simulated clients. It prints join latency, move latency, handoff latency and throughput. The report's
 performance section was measured this way.
+
+Results with 10 clients, all nodes on one Windows laptop (medians; 6-node figures are the mean of two runs):
+
+| Nodes | Move latency | Handoff latency | Throughput |
+| --- | --- | --- | --- |
+| 3 | 5.4 ms | 33.8 ms | 757 moves/s |
+| 6 | 6.8 ms | 35.4 ms | 739 moves/s |
+
+Median latency barely changes with more nodes because the leader never handles a move. Throughput does
+not rise because all processes share one CPU here.
 
 ## Where each distributed feature is in the code
 
@@ -176,7 +199,7 @@ All settings are in `src/sharedutils.py`:
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `NODES` | `a`, `b`, `c` on `127.0.0.1:8080`–`8082` | Every node's ID and address; also update the default ports in `index.html` if you change them |
+| `NODES` | `a` to `f` on `127.0.0.1:8080`–`8085` | Every node's ID and address; also update the default ports in `index.html` if you change them |
 | `WIDTH`, `HEIGHT` | 16, 16 | Map size in cells |
 | `ZONE_COLS`, `ZONE_ROWS` | 4, 4 | Zones across and down the map |
 | `SHARDS` | 16 | Number of zones (`ZONE_COLS × ZONE_ROWS`) |
@@ -196,6 +219,8 @@ With 16 zones, up to 16 nodes can own a zone.
 - **No majority rule.** During a network split, each isolated part elects its own leader; with three
   nodes fully cut off from each other, there are three leaders.
 - **16 zones.** Up to 16 nodes can share the map; a larger world needs more zones.
+- **Fixed node list.** Every node that may run must be listed in `NODES` on every machine beforehand,
+  because the Bully election needs to know all node IDs and addresses.
 - **Every move is broadcast to every node,** so traffic grows with nodes × players.
 
 The report's appendix lists every difference from the design plan and the reason for it.
