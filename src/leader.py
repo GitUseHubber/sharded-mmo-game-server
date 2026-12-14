@@ -20,7 +20,7 @@ class Foll_info:
 class Leader:
     def __init__(self, epoch):
         self.owners = SHARDS*[None]
-        self.epoch = 0
+        self.epoch = epoch
         self.followers = {}           
         self.rebalancer = None        
         self.grace_until = time.monotonic() + FOLL_LEASE
